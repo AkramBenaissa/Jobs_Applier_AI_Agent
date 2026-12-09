@@ -372,6 +372,28 @@ def _blocked(summary: str, reason: str, steps: int, stuck: dict[str, Any] | None
 ORCAROUTER_JUDGE = "deepseek/deepseek-v4.1-flash"
 
 
+# What a JSON schema may say that Gemini's OpenAI-compatible endpoint refuses in a tool's parameters, or that no model needs.
+SCHEMA_EXTRAS = frozenset({"title", "default", "$schema", "additionalProperties", "examples"})
+
+
+def plain_schema(schema: Any) -> Any:
+    """A tool's parameters in the subset every OpenAI-compatible service takes. An optional field written `anyOf: [X, {type: null}]`
+    becomes X (it is optional by not being required); an `anyOf` of several kinds keeps its first; titles, defaults and the like
+    go. The browser's tools are written for OpenAI, and Gemini refuses a type of null."""
+    if isinstance(schema, list):
+        return [plain_schema(item) for item in schema]
+    if not isinstance(schema, dict):
+        return schema
+    out = {key: plain_schema(value) for key, value in schema.items() if key not in SCHEMA_EXTRAS and key != "anyOf"}
+    if "properties" in schema:
+        # Property names are data, not schema keywords: one named "title" or "default" stays.
+        out["properties"] = {name: plain_schema(value) for name, value in schema["properties"].items()}
+    kinds = [kind for kind in schema.get("anyOf") or [] if not (isinstance(kind, dict) and kind.get("type") == "null")]
+    if kinds:
+        out = {**plain_schema(kinds[0]), **out}
+    return out
+
+
 def judge_model(client_base_url: object, model: str) -> str:
     """The model that reads a run's last calls to say whether it is stuck. On OrcaRouter it is DEFAULT_MODEL, whatever model
     fills the form: a weak forms model judging its own loop did not see it (242 of the 281 applications that ended stuck came
@@ -954,7 +976,7 @@ async def apply_to_job(
     async with _server(cv_file.parent, data_dir / "browser") as (session, page_rules):
         listed = await session.list_tools()
         tools = [
-            {"type": "function", "function": {"name": tool.name, "description": tool.description or tool.name, "parameters": tool.inputSchema}}
+            {"type": "function", "function": {"name": tool.name, "description": tool.description or tool.name, "parameters": plain_schema(tool.inputSchema)}}
             for tool in listed.tools
             if tool.name not in OURS
         ]

@@ -352,6 +352,8 @@ class Session:
             # One job's failure is reported and recorded; the next job still runs.
             if refused(error):
                 raise
+            # Kept whole in errors.log, the service's message included, whatever kind of error it is: the list shows one line.
+            errors.record(error)
             outcome = Outcome("failed", _words_for(error), reason=_why_failed(error))
         finally:
             self.browsers -= 1

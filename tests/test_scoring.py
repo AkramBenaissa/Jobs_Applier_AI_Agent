@@ -102,7 +102,7 @@ def test_a_failure_that_a_smaller_batch_cannot_cure_is_not_split_and_the_person_
 
     assert run(client_with(refusing), postings(8), why=said.append) == [None] * 8
     assert len(seen) == 1
-    assert len(said) == 1 and said[0] == "The AI service did not accept the request."
+    assert len(said) == 1 and said[0] == "The AI service did not accept the request: the request is wrong."
 
 
 @pytest.mark.parametrize("answer", [{"unexpected": 1}, {"answers": {"p00_fit": {"noul": "yes"}}}, {"answers": {"p00_fit": {"noul": 1.5}}}])

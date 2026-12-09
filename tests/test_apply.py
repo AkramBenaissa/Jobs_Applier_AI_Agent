@@ -1270,3 +1270,30 @@ def test_the_trace_says_the_wait_in_two_lines_and_not_every_poll(tmp_path: Path)
     assert server.named("browser_status") == 3
     assert [line for line in lines if "browser_status" in line] == []
     assert len([line for line in lines if "typing" in line and "-> " not in line and "<- " not in line]) == 2
+
+
+def test_tool_schemas_are_made_plain_for_services_that_refuse_null_types_and_extras() -> None:
+    from aihawk.apply import plain_schema
+
+    schema = {
+        "type": "object",
+        "title": "browser_networkArguments",
+        "properties": {
+            "since_id": {"anyOf": [{"type": "integer"}, {"type": "null"}], "default": None, "title": "Since Id"},
+            "frame": {"anyOf": [{"items": {"type": "string"}, "type": "array"}, {"type": "null"}], "description": "the frames"},
+            "include_headers": {"anyOf": [{"type": "boolean"}, {"items": {"type": "string"}, "type": "array"}], "default": False},
+            "title": {"type": "string", "title": "Title"},
+        },
+        "required": ["title"],
+        "additionalProperties": False,
+    }
+    assert plain_schema(schema) == {
+        "type": "object",
+        "properties": {
+            "since_id": {"type": "integer"},
+            "frame": {"type": "array", "items": {"type": "string"}, "description": "the frames"},
+            "include_headers": {"type": "boolean"},
+            "title": {"type": "string"},
+        },
+        "required": ["title"],
+    }

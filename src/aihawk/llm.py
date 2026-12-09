@@ -273,7 +273,9 @@ def explain(error: Exception, step: str = "press → to go on.") -> str:
     if isinstance(error, InternalServerError):
         return "The AI service has a problem on its side. Try again in a few minutes."
     if isinstance(error, BadRequestError):
-        return "The AI service did not accept the request."
+        # The service's own words say which part it refused (a model name, a schema, a picture): without them nothing can be fixed.
+        said = refusal_in_words(error)
+        return f"The AI service did not accept the request: {said.rstrip('.')}." if said else "The AI service did not accept the request."
     return "Something went wrong. Try again in a moment."
 
 

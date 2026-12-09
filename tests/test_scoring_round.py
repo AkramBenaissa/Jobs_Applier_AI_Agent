@@ -99,7 +99,7 @@ def test_a_failed_request_is_said_with_its_reason_and_the_others_are_scored(tmp_
     said: list[str] = []
     assert asyncio.run(session.read(said.append)) == 19
     assert scored(session)["p008"] == 4.0 and "p007" not in scored(session)
-    assert len(said) == 1 and said[0] == "1 of 20 jobs could not be read. The AI service did not accept the request."
+    assert len(said) == 1 and said[0] == "1 of 20 jobs could not be read. The AI service did not accept the request: maximum context length exceeded."
 
 
 def test_the_jobs_an_older_store_left_waiting_with_no_score_are_read_again(tmp_path: Path) -> None:
