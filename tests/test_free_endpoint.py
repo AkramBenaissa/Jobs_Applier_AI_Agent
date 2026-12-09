@@ -164,3 +164,46 @@ def test_no_usage_event_is_sent_unless_asked_for(tmp_path: Path, monkeypatch: py
     monkeypatch.setenv(telemetry.TELEMETRY_ENV, "1")
     telemetry.Telemetry(tmp_path).started()
     assert [event["event"] for event in tracked] == ["app_started"]
+
+
+def test_a_model_out_of_quota_hands_the_call_to_the_next_and_is_set_aside(monkeypatch: pytest.MonkeyPatch) -> None:
+    from aihawk import llm
+
+    monkeypatch.setattr(llm, "set_aside", {})
+    asked: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        model = json.loads(request.content)["model"]
+        asked.append(model)
+        if model == "gemini-flash-latest":
+            return httpx.Response(429, json=[{"error": {"code": 429, "details": [{"violations": [{"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]}]}}])
+        if model == "gemini-2.5-flash":
+            return httpx.Response(404, json={"error": {"message": "model not found"}})
+        return chat_reply("ok")
+
+    client = gemini(handler)
+    response, _ = asyncio.run(llm.chat(client, model="gemini-flash-latest", messages=[{"role": "user", "content": "hi"}]))
+    assert response.choices[0].message.content == "ok"
+    assert asked[-1] == "gemini-flash-lite-latest" and "gemini-flash-latest" in asked and "gemini-2.5-flash" in asked
+    assert set(llm.set_aside) == {"gemini-flash-latest", "gemini-2.5-flash"}
+    asked.clear()
+    asyncio.run(llm.chat(client, model="gemini-flash-latest", messages=[{"role": "user", "content": "again"}]))
+    assert asked == ["gemini-flash-lite-latest"], "the models set aside are not asked again"
+
+
+def test_a_model_outside_the_gemini_list_or_another_service_is_never_swapped(monkeypatch: pytest.MonkeyPatch) -> None:
+    from aihawk import llm
+
+    monkeypatch.setattr(llm, "set_aside", {})
+    asked: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append(json.loads(request.content)["model"])
+        return httpx.Response(429, json={"error": {"message": "slow down"}})
+
+    groq = AsyncOpenAI(base_url="https://api.groq.com/openai/v1", api_key="k", max_retries=0, http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    with pytest.raises(Exception, match="429"):
+        asyncio.run(llm.chat(groq, model="gemini-flash-latest", messages=[]))
+    with pytest.raises(Exception, match="429"):
+        asyncio.run(llm.chat(gemini(handler), model="my-own-model", messages=[]))
+    assert asked == ["gemini-flash-latest", "my-own-model"]

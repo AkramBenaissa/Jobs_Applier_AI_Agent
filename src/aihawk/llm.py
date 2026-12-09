@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from typing import Any
 
 from openai import (
@@ -14,6 +15,7 @@ from openai import (
     AuthenticationError,
     BadRequestError,
     InternalServerError,
+    NotFoundError,
     RateLimitError,
 )
 
@@ -123,8 +125,52 @@ class Spend:
             self.total += charged - estimate
 
 
+# Gemini's free tier gives each model a quota of its own, by the minute and by the day: a model that answers 429 (or that this
+# key cannot use) is set aside for a while and the next one of this list takes the call, so a day's work does not stop at one
+# model's quota. Ordered from the best at filling forms down.
+GEMINI_MODELS = ("gemini-flash-latest", "gemini-2.5-flash", "gemini-flash-lite-latest", "gemini-2.5-flash-lite")
+GEMINI_HOST = "generativelanguage.googleapis.com"
+# How long a model is set aside: a quota by the minute is back soon, one by the day is not back during this run.
+SET_ASIDE_S = 10 * 60
+SET_ASIDE_DAY_S = 12 * 3600
+# Each model gets few retries of its own before the next one is tried: waiting out a 429 is for the last one.
+RETRIES_BEFORE_NEXT = 1
+# Model name -> the time.monotonic() until which it is set aside.
+set_aside: dict[str, float] = {}
+
+
+def _models_for(client: AsyncOpenAI, model: str) -> list[str]:
+    """The models to try for a call, in order: on Gemini, the one asked for, then the others of GEMINI_MODELS that are not set aside."""
+    if GEMINI_HOST not in str(getattr(client, "base_url", "")) or model not in GEMINI_MODELS:
+        return [model]
+    now = time.monotonic()
+    others = [name for name in GEMINI_MODELS if name != model and set_aside.get(name, 0.0) <= now]
+    return [model, *others] if set_aside.get(model, 0.0) <= now else [*others, model]
+
+
+def _per_day(error: BaseException) -> bool:
+    """Whether a 429 names a quota by the day, as Gemini's answer does (quotaId ...PerDay...)."""
+    return "perday" in json.dumps(getattr(error, "body", None) or "", default=str).lower() or "per day" in str(error).lower()
+
+
 async def chat(client: AsyncOpenAI, **request: Any) -> tuple[Any, str]:
-    """One chat completion, and the gateway's id of the request when the client gives the headers; an empty id otherwise."""
+    """One chat completion, and the gateway's id of the request when the client gives the headers; an empty id otherwise. On
+    Gemini a model out of quota hands the call to the next of GEMINI_MODELS."""
+    models = _models_for(client, str(request.get("model", "")))
+    if len(models) == 1:
+        return await _chat_once(client, **request)
+    for index, model in enumerate(models):
+        last = index == len(models) - 1
+        try:
+            return await _chat_once(client if last else client.with_options(max_retries=RETRIES_BEFORE_NEXT), **{**request, "model": model})
+        except (RateLimitError, NotFoundError) as error:
+            if last:
+                raise
+            set_aside[model] = time.monotonic() + (SET_ASIDE_DAY_S if isinstance(error, NotFoundError) or _per_day(error) else SET_ASIDE_S)
+    raise AssertionError("unreachable")
+
+
+async def _chat_once(client: AsyncOpenAI, **request: Any) -> tuple[Any, str]:
     raw = getattr(getattr(getattr(client, "chat", None), "completions", None), "with_raw_response", None)
     if raw is None:
         return await client.chat.completions.create(**request), ""
