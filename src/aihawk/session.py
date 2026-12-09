@@ -16,7 +16,7 @@ from openai import AsyncOpenAI
 from aihawk import errors
 from aihawk.apply import MAILBOXES, NOTE, BrowserDidNotOpen, Outcome, apply_to_job, signed_in, site_of
 from aihawk.apply import sign_in as sign_in_browser
-from aihawk.config import DEFAULT_BASE_URL, KEY_ENV, Config, ConfigError, load_config
+from aihawk.config import Config, ConfigError, load_config, on_orcarouter
 from aihawk.database import load_manifest, search
 from aihawk.library import Library
 from aihawk.liveness import posting_is_closed
@@ -133,13 +133,13 @@ class Session:
         """The AI service refused the key. One typed in is forgotten, so the next question asks for another; one from the environment is named."""
         self._client = None
         if self.config.key_from_environment():
-            return f"The AI service refused the key in the {KEY_ENV} variable. Set a valid one there, then start AIHawk again."
+            return f"The AI service refused the key in the {self.config.key_variable()} variable. Set a valid one there, then start AIHawk again."
         self.config.key_file.unlink(missing_ok=True)
         return "The AI service refused the key, so AIHawk forgot it. Paste a new one."
 
     def key_client(self, key: str) -> AsyncOpenAI:
         """A client for a key not yet kept, to try it: no retries, and no waiting long on a service that does not answer."""
-        return AsyncOpenAI(base_url=DEFAULT_BASE_URL, api_key=key, max_retries=0, timeout=15.0)
+        return AsyncOpenAI(base_url=self.config.endpoint, api_key=key, max_retries=0, timeout=15.0)
 
     async def key_accepted(self, key: str) -> bool:
         """Whether the service takes this key: its list of models answers a key it does not know with 401 and nothing else is
@@ -154,7 +154,10 @@ class Session:
         """The dollars this key can still spend at OrcaRouter, as its balance page says (`spendable_usd`: the account's credit,
         or the key's own limit when that is lower); None when that cannot be told: no connection, an answer of another shape, a
         refusal. Only a number says anything, and the check never blocks. Not the OpenAI-shaped billing page: for a key with no
-        limit of its own, which is how OrcaRouter makes them, it says 100000000 dollars whatever the account holds."""
+        limit of its own, which is how OrcaRouter makes them, it says 100000000 dollars whatever the account holds. Any other
+        service (a free tier) has no such page: unknown, and nothing is asked."""
+        if not on_orcarouter(self.config.endpoint):
+            return None
         try:
             answer = await self.key_client(key).get(BALANCE_PATH, cast_to=dict)
         except Exception:  # noqa: BLE001  Not knowing is not a reason to stop anyone; the first call tells.

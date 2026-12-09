@@ -48,12 +48,19 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from aihawk import __version__
-from aihawk.config import DEFAULT_BASE_URL, dry_run
+from aihawk.config import BASE_URL_ENV, DEFAULT_BASE_URL, dry_run
 
 PROJECT_KEY = "phc_pfK4un6Vf6wppby8tpzexsWcVmwXBUHFZpbUSciZqkag"
 CAPTURE = "https://us.i.posthog.com/i/v0/e/"
 INSTALL_ID = "install_id"
-GATEWAY = urlsplit(DEFAULT_BASE_URL).hostname
+# Set to anything to send the anonymous usage events listed above to upstream AIHawk's makers. Off by default in this fork.
+TELEMETRY_ENV = "AIHAWK_TELEMETRY"
+
+
+def gateway() -> str:
+    """The AI service's host, never a path or a key: the environment's address, else the default. A base_url set only in the
+    settings file is not read here, and is told as the default's host."""
+    return urlsplit(os.environ.get(BASE_URL_ENV, "").strip() or DEFAULT_BASE_URL).hostname or ""
 
 # Every event and the properties it carries, besides the version and the operating system that all of them carry. The
 # dashboard and the counters read only these, and a test holds every call in the code to them.
@@ -161,8 +168,9 @@ class Telemetry:
 
     def track(self, event: str, **properties: Any) -> None:
         """One event, sent in the background: AIHawk never waits for it. Not a daemon thread, so quitting right after an
-        application still sends it, within the request's timeout. A dry run sends nothing."""
-        if dry_run():
+        application still sends it, within the request's timeout. A dry run sends nothing. In this fork nothing is sent at all
+        unless AIHAWK_TELEMETRY is set: the usage events are opt-in."""
+        if dry_run() or not os.environ.get(TELEMETRY_ENV, "").strip():
             return
         if self._id is None:
             self._id = install_id(self.data_dir)
@@ -209,7 +217,7 @@ class Telemetry:
         where = stuck or {}
         self.track(
             "application", outcome=outcome, reason=reason, site=plugin or vendor_of(host), plugin=plugin is not None,
-            forms_model=forms_model, scoring_model=scoring_model, gateway=GATEWAY, steps=steps, seconds=seconds,
+            forms_model=forms_model, scoring_model=scoring_model, gateway=gateway(), steps=steps, seconds=seconds,
             models=sorted(tokens), input_tokens=sum(taken for taken, _ in tokens.values()),
             output_tokens=sum(given for _, given in tokens.values()),
             tokens_by_model={model: {"input": taken, "output": given} for model, (taken, given) in tokens.items()},

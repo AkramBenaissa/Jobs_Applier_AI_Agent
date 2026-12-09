@@ -13,7 +13,8 @@ import httpx
 import pytest
 from openai import AsyncOpenAI
 
-from aihawk.config import DEFAULT_BASE_URL, load_config
+from aihawk.config import ORCAROUTER_BASE_URL as DEFAULT_BASE_URL
+from aihawk.config import load_config
 from aihawk.database import Job
 from aihawk.scoring import DESCRIPTION_CHARS, MAX_CHARS, MAX_POSTINGS, NOT_JUDGED, fits, question, score
 
@@ -158,7 +159,7 @@ def test_a_failing_batch_is_split_until_the_bad_posting_is_alone() -> None:
 
 
 def test_the_decision_model_is_pinned_and_settable_in_the_settings(tmp_path: Path) -> None:
-    assert load_config(tmp_path).decision_model == "typesafe/jev-1.14"
+    assert load_config(tmp_path).decision_model == "gemini-flash-lite-latest"
     (tmp_path / "aihawk.yaml").write_text("decision_model: other/model\n", encoding="utf-8")
     assert load_config(tmp_path).decision_model == "other/model"
 

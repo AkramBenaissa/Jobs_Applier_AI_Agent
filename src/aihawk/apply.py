@@ -30,7 +30,7 @@ from mcp.client.stdio import stdio_client
 from mcp.types import CallToolResult, TextContent
 from openai import AsyncOpenAI
 
-from aihawk.config import DEFAULT_BASE_URL, DEFAULT_MODEL, DRY_RUN_ENV, KEY_ENV, dry_run
+from aihawk.config import DRY_RUN_ENV, KEY_ENVS, ORCAROUTER_BASE_URL, dry_run
 from aihawk.database import Job
 from aihawk.llm import SPEND, chat, not_answering, structured
 from aihawk.readiness import WHY_NOT_SENT as BLOCKER_WHY
@@ -87,7 +87,7 @@ WHY_NOT_SENT = {
     "spend_limit": "this key reached its spending limit for now",
     "budget": "your OrcaRouter budget for this month is used up",
     "model_not_allowed": "this key is not allowed to use the models AIHawk needs",
-    "refused_other": "OrcaRouter refused this key for the request",
+    "refused_other": "the AI service refused this key for the request",
     **BLOCKER_WHY,
 }
 
@@ -368,6 +368,10 @@ def _blocked(summary: str, reason: str, steps: int, stuck: dict[str, Any] | None
     return Report("blocked", summary, blocked_by=reason, steps=steps, stuck=stuck)
 
 
+# Upstream's forms model, which judges loops on OrcaRouter whatever model fills the form.
+ORCAROUTER_JUDGE = "deepseek/deepseek-v4.1-flash"
+
+
 def judge_model(client_base_url: object, model: str) -> str:
     """The model that reads a run's last calls to say whether it is stuck. On OrcaRouter it is DEFAULT_MODEL, whatever model
     fills the form: a weak forms model judging its own loop did not see it (242 of the 281 applications that ended stuck came
@@ -375,7 +379,7 @@ def judge_model(client_base_url: object, model: str) -> str:
     points elsewhere DEFAULT_MODEL may not exist, and a check that fails ends nothing, so there the person's model, the only
     one known to exist, judges."""
     host = urlsplit(str(client_base_url)).hostname
-    return DEFAULT_MODEL if host and host == urlsplit(DEFAULT_BASE_URL).hostname else model
+    return ORCAROUTER_JUDGE if host and host == urlsplit(ORCAROUTER_BASE_URL).hostname else model
 
 
 def _tool_name(name: str) -> str:
@@ -901,7 +905,7 @@ async def _open_browser(session: Browser, profile: Path) -> None:
 def server_parameters(upload_dir: Path, home: Path) -> StdioServerParameters:
     # The browser is given the environment without the model's key: nothing it does needs that key.
     environment = {
-        **{name: value for name, value in os.environ.items() if name != KEY_ENV},
+        **{name: value for name, value in os.environ.items() if name not in KEY_ENVS},
         "INVISIBLE_MCP_HOST_MANAGED": "1",
         "INVISIBLE_MCP_UPLOAD_DIRS": str(upload_dir),
         "INVISIBLE_MCP_HOME": str(home),

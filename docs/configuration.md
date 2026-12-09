@@ -25,9 +25,10 @@ What the forms are told about you beyond the CV (email, phone, location, links, 
 | `goals` | empty | What you are looking for, in your own words. Jev reads it. |
 | `database` | `https://huggingface.co/datasets/feder-cr/jobs/resolve/main/library/manifest.json` | Where the job database is: the URL of its `manifest.json`, or the path of a local one. AIHawk downloads into `data/library` the chunks the search's days need, the newest jobs first; after that, only what changed. |
 | `max_age_days` | `15` | How many days back a search looks; "Posted within (days)" in Settings. AIHawk downloads only the part of the database these days need, all of it before the first search. The database holds the last 30 days, so a larger number finds nothing more. A posting its source does not date is dated by the day the database first saw it. |
-| `model` | `deepseek/deepseek-v4.1-flash` | Fills the application forms. |
-| `quick_model` | `google/gemini-3.5-flash` | Writes the search plan from your CV, and the other short calls of a search. |
-| `decision_model` | `typesafe/jev-1.14` | Jev, which answers for each posting whether it is in line with you; how sure it is makes the score, from 1 to 5. |
+| `base_url` | `https://generativelanguage.googleapis.com/v1beta/openai/` | The AI service: any OpenAI-compatible address. The default is Google Gemini, which has a free tier. Others: `https://api.groq.com/openai/v1`, `https://openrouter.ai/api/v1`, `http://localhost:11434/v1` (Ollama), or `https://api.orcarouter.ai/v1` (upstream's paid gateway, the only one where Jev scores). The variable `AIHAWK_BASE_URL` wins over it. The key comes from `AIHAWK_API_KEY`, `GEMINI_API_KEY` or `ORCAROUTER_API_KEY`, the first one set, else the one typed in. |
+| `model` | `gemini-flash-latest` | Fills the application forms. It must take tool calls and images. |
+| `quick_model` | `gemini-flash-lite-latest` | Writes the search plan from your CV, and the other short calls of a search. |
+| `decision_model` | `gemini-flash-lite-latest` | Answers for each posting whether it is in line with you; how sure it is makes the score, from 1 to 5. On OrcaRouter it can be Jev, `typesafe/jev-1.14`; anywhere else a chat model is asked, ten postings a request. |
 | `filters.include` | empty | Title words to search for. With no `plan`, each word is one title. AIHawk asks for a resume until there is a CV and at least one of these. Reading a resume writes this and `plan`, and the Settings screen does not offer them: a different search comes from a different resume. |
 | `filters.exclude` | empty | Whole words: a posting whose title has one of them is left out. |
 | `filters.locations` | empty | Places a posting's location must name, as whole words. |

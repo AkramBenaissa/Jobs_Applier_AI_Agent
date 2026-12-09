@@ -17,7 +17,7 @@ from openai import (
     RateLimitError,
 )
 
-from aihawk.config import DEFAULT_BASE_URL, KEY_ENV, KEY_URL, Config, ConfigError
+from aihawk.config import KEY_ENV, KEY_URL, Config, ConfigError, elsewhere
 
 # The SDK's own default is ten minutes a try, and a model that hangs would hold a request that long.
 TIMEOUT = 180.0
@@ -52,6 +52,8 @@ class Spend:
         if self.loaded:
             return
         self.loaded = True
+        if elsewhere(client):
+            return  # Only OrcaRouter's list carries prices: elsewhere (a free tier) every call stays unpriced.
         try:
             listed = await client.get("/models", cast_to=dict)
         except Exception:  # noqa: BLE001  The list is a convenience: a search or an application must not wait on it.
@@ -105,6 +107,8 @@ class Spend:
         """What the gateway says it charged for each call not yet settled, in place of the estimate. A record it does not have yet
         stays an estimate: this is a correction, never a wait."""
         pending, self.pending = self.pending, []
+        if elsewhere(client):
+            return  # Only OrcaRouter keeps a record of each charge.
         for request_id, estimate in pending:
             charged: float | None
             try:
@@ -257,9 +261,9 @@ def explain(error: Exception, step: str = "press → to go on.") -> str:
         return f"This key is not allowed to use the models AIHawk needs. Make a key with no model restriction at orcarouter.ai.{after}"
     if why == "refused_other":
         said = refusal_in_words(error)
-        return f"OrcaRouter refused this key for the request{': ' + said.rstrip('.') if said else ''}.{after}"
+        return f"The AI service refused this key for the request{': ' + said.rstrip('.') if said else ''}.{after}"
     if account_problem(error):
-        return f"The AI service refused the request. Check your OrcaRouter account at orcarouter.ai, then {step}"
+        return f"The AI service refused the request. Check your key and the model names in Settings, then {step}"
     if isinstance(error, APITimeoutError):
         return "The AI service did not answer in time. Try again in a moment."
     if isinstance(error, APIConnectionError):
@@ -278,7 +282,8 @@ def make_client(config: Config) -> AsyncOpenAI:
     if not key:
         raise ConfigError(f"no model key: set {KEY_ENV} (create one at {KEY_URL})")
     # The SDK retries 429s and 5xx itself and honours Retry-After, which is all OrcaRouter sends about its limits.
-    return AsyncOpenAI(base_url=DEFAULT_BASE_URL, api_key=key, max_retries=5, timeout=TIMEOUT)
+    # Free tiers answer 429 often: more retries than upstream, each honouring Retry-After.
+    return AsyncOpenAI(base_url=config.endpoint, api_key=key, max_retries=8, timeout=TIMEOUT)
 
 
 async def structured(client: AsyncOpenAI, model: str, system: str, user: str, name: str, schema: dict[str, Any]) -> dict[str, Any]:

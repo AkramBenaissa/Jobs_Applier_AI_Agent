@@ -1610,11 +1610,11 @@ def test_later_on_the_key_choice_replaces_the_list_with_one_line_and_the_setting
             await pilot.press("escape")
             await settle(pilot, app)
             assert not isinstance(app.screen, Choice)
-            assert str(app.query_one("#no-key", Static).content) == "AIHawk needs an OrcaRouter key to start. Press k to add it."
+            assert str(app.query_one("#no-key", Static).content) == "AIHawk needs an AI key to start (a free Gemini key works). Press k to add it."
             assert app.query_one("#no-key").display and not app.query_one("#jobs").display
             await pilot.press("e")
             await wait_for_screen(pilot, Settings)
-            assert ("key", "OrcaRouter key", "none yet") in app.setting_rows()
+            assert ("key", "AI key", "none yet") in app.setting_rows()
 
     asyncio.run(run())
 
@@ -1631,14 +1631,14 @@ def test_with_no_key_the_first_screen_is_a_choice_that_says_what_it_is_for_and_w
         async with app.run_test(size=(80, 24)) as pilot:
             await settle(pilot, app)
             assert isinstance(app.screen, Choice) and not isinstance(app.screen, TextPrompt)
-            assert app.screen.question == "AIHawk needs an OrcaRouter key"
+            assert app.screen.question == "AIHawk needs an AI key"
             assert app.screen.body == (
-                "OrcaRouter is the AI service that reads your resume and fills the forms. Signing up is free; add about $5 there, "
-                "and each application costs a few cents."
+                "The AI reads your resume, scores the jobs and fills the forms. A Google Gemini key from AI Studio is free: no card, "
+                "only daily limits. Any OpenAI-compatible service works too: set base_url in aihawk.yaml."
             )
             assert choice_rows(app) == ["Open the sign-up page", "I have a key", "Later"]
             # The address is on the screen whole, for a computer where no browser opens.
-            assert "https://www.orcarouter.ai/ref/ref_accd17afb78fc95ac4d7" in str(app.screen.query_one(".hint", Static).content)
+            assert "https://aistudio.google.com/apikey" in str(app.screen.query_one(".hint", Static).content)
             # Nothing is said about the key before the person chooses, and no input is open.
             assert not app.screen.query(Input)
             await pilot.press("escape")
@@ -1685,9 +1685,9 @@ def test_open_the_sign_up_page_opens_the_browser_and_goes_on_to_the_input(home: 
             # The first answer is the sign-up page, where the cursor starts.
             await pilot.press("enter")
             await settle(pilot, app)
-            assert opened == ["https://www.orcarouter.ai/ref/ref_accd17afb78fc95ac4d7"]
+            assert opened == ["https://aistudio.google.com/apikey"]
             assert isinstance(app.screen, TextPrompt) and app.screen.query_one(Input).password is True
-            assert "https://www.orcarouter.ai/ref/ref_accd17afb78fc95ac4d7" in str(app.screen.query_one(".hint", Static).content)
+            assert "https://aistudio.google.com/apikey" in str(app.screen.query_one(".hint", Static).content)
             await pilot.press("escape")
             await settle(pilot, app)
             assert app.query_one("#no-key").display
@@ -2115,15 +2115,15 @@ def test_the_key_prompt_says_what_orcarouter_is_that_it_costs_and_that_esc_is_al
         app = AIHawk(home, None)
         async with app.run_test(size=(80, 24)) as pilot:
             await key_input(pilot, app)
-            assert app.screen.question == "Paste your OrcaRouter key"
+            assert app.screen.question == "Paste your AI key"
             hint = str(app.screen.query_one(".hint", Static).content).splitlines()
-            assert hint[0] == "AIHawk uses OrcaRouter, a paid AI service, to read your resume and fill the forms: a few cents per application."
+            assert hint[0] == "By default AIHawk uses Google Gemini's free tier to read your resume, score the jobs and fill the forms."
             # The address on a line of its own, whole, the referral path in it.
-            assert hint[1] == "Get a key at https://www.orcarouter.ai/ref/ref_accd17afb78fc95ac4d7"
+            assert hint[1] == "Get a key at https://aistudio.google.com/apikey"
             assert hint[2] == "Ctrl+O opens it in your browser · It stays on this computer"
             assert hint[3] == "Enter saves · Esc later"
             rows = [row.rstrip() for row in ["".join(segment.text for segment in strip) for strip in app.screen._compositor.render_strips()]]
-            assert any("orcarouter.ai/ref/ref_accd17afb78fc95ac4d7" in row for row in rows)
+            assert any("aistudio.google.com/apikey" in row for row in rows)
 
     asyncio.run(run())
 
@@ -2474,8 +2474,8 @@ def test_a_key_the_service_refuses_is_asked_for_again_with_why_in_the_question(h
             await pilot.press("enter")
             await pilot.pause(0.3)
             # The resume is not asked: the same question, with why.
-            assert isinstance(app.screen, TextPrompt) and app.screen.question == "Paste your OrcaRouter key"
-            assert str(app.screen.query_one("#problem", Static).content) == "OrcaRouter did not accept that key. Check it and paste it again."
+            assert isinstance(app.screen, TextPrompt) and app.screen.question == "Paste your AI key"
+            assert str(app.screen.query_one("#problem", Static).content) == "The AI service did not accept that key. Check it and paste it again."
             assert app.screen.query_one("#problem").display
             app.screen.query_one(Input).value = "sk-orca-right"
             await pilot.press("enter")
@@ -2577,10 +2577,10 @@ def test_ctrl_c_copies_what_is_selected_and_stays_and_with_nothing_selected_it_l
         app.start = lambda: None  # type: ignore[method-assign]
         monkeypatch.setattr(app, "copy_to_clipboard", copied.append)
         async with app.run_test(size=(80, 24)) as pilot:
-            monkeypatch.setattr(type(app.screen), "get_selected_text", lambda self: "orcarouter.ai/ref/ref_accd17afb78fc95ac4d7")
+            monkeypatch.setattr(type(app.screen), "get_selected_text", lambda self: "aistudio.google.com/apikey")
             await pilot.press("ctrl+c")
             await pilot.pause(0.1)
-            assert app.is_running and copied == ["orcarouter.ai/ref/ref_accd17afb78fc95ac4d7"]
+            assert app.is_running and copied == ["aistudio.google.com/apikey"]
             monkeypatch.setattr(type(app.screen), "get_selected_text", lambda self: None)
             await pilot.press("ctrl+c")
             await pilot.pause(0.1)
@@ -2621,7 +2621,7 @@ def test_ctrl_o_at_the_key_question_opens_the_address_in_the_browser_and_the_hin
             assert "Ctrl+O opens it in your browser" in str(app.screen.query_one(".hint", Static).content)
             await pilot.press("ctrl+o")
             await pilot.pause(0.1)
-            assert opened == ["https://www.orcarouter.ai/ref/ref_accd17afb78fc95ac4d7"]
+            assert opened == ["https://aistudio.google.com/apikey"]
             await pilot.press("escape")
 
     asyncio.run(run())
@@ -2995,9 +2995,9 @@ REFUSALS = [
     ),
     (
         refusal(403, "IP 1.2.3.4 is not allowed", "access_denied", PermissionDeniedError), "refused_other",
-        f"OrcaRouter refused this key for the request: IP 1.2.3.4 is not allowed. Then {GO_ON}",
+        f"The AI service refused this key for the request: IP 1.2.3.4 is not allowed. Then {GO_ON}",
     ),
-    (status_error(PermissionDeniedError, 403), "refused_other", f"OrcaRouter refused this key for the request. Then {GO_ON}"),
+    (status_error(PermissionDeniedError, 403), "refused_other", f"The AI service refused this key for the request. Then {GO_ON}"),
 ]
 
 
@@ -3024,7 +3024,7 @@ def test_the_cause_is_read_from_a_body_with_or_without_its_wrapper_or_none_at_al
 def test_an_unexplained_refusal_shows_the_services_words_cut_and_without_a_key_or_a_request_id() -> None:
     long = "not allowed from here " * 20
     said = explain(refusal(403, long, "access_denied", PermissionDeniedError))
-    shown = said.removeprefix("OrcaRouter refused this key for the request: ").removesuffix(f" Then {GO_ON}")
+    shown = said.removeprefix("The AI service refused this key for the request: ").removesuffix(f" Then {GO_ON}")
     assert len(shown) <= 121 and shown.endswith("….") and "request id" not in said
     assert "sk-orca" not in explain(refusal(403, "bad key sk-orca-secret123456", "x", PermissionDeniedError))
 
@@ -3123,7 +3123,7 @@ def test_the_resume_is_remembered_across_every_failure_of_the_account_or_the_ser
             assert app.remembered == resume
             if isinstance(error, AuthenticationError):
                 # The key is asked for again, and the resume after it, with the file in.
-                assert isinstance(app.screen, TextPrompt) and app.screen.question == "Paste your OrcaRouter key"
+                assert isinstance(app.screen, TextPrompt) and app.screen.question == "Paste your AI key"
                 await pilot.press("escape")
                 return
             assert "press r: your resume is remembered" in last_line(app).lower()
@@ -3290,7 +3290,7 @@ def test_a_key_with_no_credit_says_so_before_the_resume_and_enter_checks_again_u
             assert companies(app) == ["Bestco", "Lowly", "Noplugin"]
 
     asyncio.run(run())
-    assert opened == ["https://www.orcarouter.ai/ref/ref_accd17afb78fc95ac4d7"]
+    assert opened == ["https://aistudio.google.com/apikey"]
     steps = steps_of(tracked)
     assert steps[:5] == ["key_asked", "key_saved", "no_credit_asked", "no_credit_checked", "credit_added"] and steps[5] == "resume_read"
     assert billing.asked == 3
@@ -3395,7 +3395,7 @@ def test_every_cause_about_the_account_has_its_words_in_the_list_of_applications
     assert {"no_credit", "key_limit", "spend_limit", "model_not_allowed"} <= llm.ACCOUNT_CAUSES
 
 
-FREE_PLAN_WORDS = "OrcaRouter is limiting this account: its free plan is not enough for AIHawk. Add about $5 at orcarouter.ai, then try again."
+FREE_PLAN_WORDS = "The AI service is limiting this key: a free tier allows only so many requests a minute and a day. Wait a minute, then try again; if it keeps happening, today's free quota is used up."
 
 
 def test_a_resume_refused_as_too_many_requests_says_the_free_plan_is_not_enough_and_enter_reads_it_again(
@@ -3413,7 +3413,7 @@ def test_a_resume_refused_as_too_many_requests_says_the_free_plan_is_not_enough_
         async with app.run_test(size=(80, 24)) as pilot:
             await wait_for_screen(pilot, Confirm)
             assert app.screen.question == FREE_PLAN_WORDS
-            assert app.screen.hint == "Enter tries again · Ctrl+O opens orcarouter.ai · Esc later"
+            assert app.screen.hint == "Enter tries again · Ctrl+O opens the key page · Esc later"
             assert companies(app) == []
             await pilot.press("ctrl+o")
             # The credit is added: the resume is read again from the remembered file, and the jobs come.
@@ -3425,7 +3425,7 @@ def test_a_resume_refused_as_too_many_requests_says_the_free_plan_is_not_enough_
             assert app.remembered is None
 
     asyncio.run(run())
-    assert opened == ["https://www.orcarouter.ai/ref/ref_accd17afb78fc95ac4d7"]
+    assert opened == ["https://aistudio.google.com/apikey"]
     steps = steps_of(tracked)
     assert steps[steps.index("free_plan_told") :][:3] == ["free_plan_told", "free_plan_retry", "resume_read"]
     assert "free_plan_later" not in steps

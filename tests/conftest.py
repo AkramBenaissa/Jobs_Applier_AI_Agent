@@ -70,9 +70,20 @@ def no_key_check_over_the_network(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def on_orcarouter_unless_a_test_says_otherwise(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The upstream suite was written for OrcaRouter, which this fork still supports: it runs there. The tests of the free path
+    (test_free_endpoint.py) take the variable away."""
+    from aihawk.config import BASE_URL_ENV, ORCAROUTER_BASE_URL
+
+    monkeypatch.setenv(BASE_URL_ENV, ORCAROUTER_BASE_URL)
+
+
+@pytest.fixture(autouse=True)
 def tracked(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     """AIHawk's events go to PostHog: in a test they go here, as they are sent, and a test that asks for them reads what was sent."""
     events: list[dict[str, Any]] = []
+    # Telemetry is opt-in in this fork: the tests opt in, to keep checking what would be sent.
+    monkeypatch.setenv(telemetry.TELEMETRY_ENV, "1")
     monkeypatch.setattr(telemetry, "send", events.append)
     monkeypatch.setattr(telemetry, "threading", SimpleNamespace(Thread=_Inline))
     return events

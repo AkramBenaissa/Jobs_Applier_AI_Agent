@@ -6,23 +6,32 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import yaml
 
 CONFIG_FILE = "aihawk.yaml"
 KEY_FILE = "key"
-DEFAULT_BASE_URL = "https://api.orcarouter.ai/v1"
-# The variable that holds the model key, unless the settings name another. The browser is given no variable that holds a key.
-KEY_ENV = "ORCAROUTER_API_KEY"
-# Where a person gets a key. A referral link, as the README says: AIHawk gets a share of what is spent through it.
-KEY_URL = "https://www.orcarouter.ai/ref/ref_accd17afb78fc95ac4d7"
-# Fills the forms and reads their screenshots. Chosen over z-ai/glm-5.3-flash, which was slower and dearer on the same forms.
-DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash"
-# For the plan and the other short calls of a search. deepseek-v4.1-flash did not keep the plan's nested schema, and
-# z-ai/glm-5.3-flash was too slow for a search.
-DEFAULT_QUICK_MODEL = "google/gemini-3.5-flash"
-# Answers, for each posting, whether it is in line with the candidate, and how sure it is: that is the posting's score.
-DEFAULT_DECISION_MODEL = "typesafe/jev-1.14"
+# The paid gateway upstream AIHawk was built on. Still usable: set base_url (or AIHAWK_BASE_URL) to it, and the models to
+# upstream's (deepseek/deepseek-v4.1-flash, google/gemini-3.5-flash, typesafe/jev-1.14).
+ORCAROUTER_BASE_URL = "https://api.orcarouter.ai/v1"
+# This fork's default: Google Gemini's OpenAI-compatible endpoint, which has a free tier (a key from Google AI Studio).
+# Any OpenAI-compatible endpoint works: Groq, OpenRouter, a local Ollama (http://localhost:11434/v1), and so on.
+DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
+BASE_URL_ENV = "AIHAWK_BASE_URL"
+# The variables that may hold the model key; the first one set wins. The browser is given none of them.
+KEY_ENV = "AIHAWK_API_KEY"
+KEY_ENVS = (KEY_ENV, "GEMINI_API_KEY", "ORCAROUTER_API_KEY")
+# Where a person gets a free key.
+KEY_URL = "https://aistudio.google.com/apikey"
+# Fills the forms and reads their screenshots. Gemini's "-latest" aliases follow Google's current models.
+DEFAULT_MODEL = "gemini-flash-latest"
+# For the plan and the other short calls of a search. A route that refuses the plan's schema falls back to the forms model.
+# Free-tier quotas are per model, so the search's calls spread over a second model.
+DEFAULT_QUICK_MODEL = "gemini-flash-lite-latest"
+# Answers, for each posting, whether it is in line with the candidate, and how sure it is: that is the posting's score. On
+# OrcaRouter it can be Jev (typesafe/jev-1.14); anywhere else an ordinary chat model scores: see scoring.py.
+DEFAULT_DECISION_MODEL = "gemini-flash-lite-latest"
 # The Hugging Face dataset the pipeline publishes to. It was GitHub's releases until 2026-11-08: see pipeline/publish.py.
 # Set in the environment, an application is a trial: the form is filled and the send control named, and nothing is sent, nor
 # counted. Read in one place, so what is sent and what is counted can never disagree about it.
@@ -95,6 +104,12 @@ class Config:
     quick_model: str = DEFAULT_QUICK_MODEL
     decision_model: str = DEFAULT_DECISION_MODEL
     filters: Filters = field(default_factory=Filters)
+    base_url: str = DEFAULT_BASE_URL
+
+    @property
+    def endpoint(self) -> str:
+        """The AI service's address: AIHAWK_BASE_URL wins over the settings' base_url."""
+        return os.environ.get(BASE_URL_ENV, "").strip() or self.base_url
 
     @property
     def cv(self) -> Path:
@@ -124,13 +139,17 @@ class Config:
 
     def api_key(self) -> str:
         """The model's key: from the environment, or the one the person typed in."""
-        from_environment = os.environ.get(KEY_ENV, "").strip()
-        if from_environment:
-            return from_environment
+        for name in KEY_ENVS:
+            if from_environment := os.environ.get(name, "").strip():
+                return from_environment
         return self.key_file.read_text(encoding="utf-8-sig").strip() if self.key_file.is_file() else ""
 
     def key_from_environment(self) -> bool:
-        return bool(os.environ.get(KEY_ENV, "").strip())
+        return any(os.environ.get(name, "").strip() for name in KEY_ENVS)
+
+    def key_variable(self) -> str:
+        """The name of the variable the key comes from, the first one set; AIHAWK_API_KEY when none is."""
+        return next((name for name in KEY_ENVS if os.environ.get(name, "").strip()), KEY_ENV)
 
     def save_key(self, key: str) -> None:
         self.workspace.mkdir(parents=True, exist_ok=True)
@@ -254,6 +273,7 @@ def load_config(workspace: Path) -> Config:
         model=str(raw.get("model") or DEFAULT_MODEL),
         quick_model=str(raw.get("quick_model") or DEFAULT_QUICK_MODEL),
         decision_model=str(raw.get("decision_model") or DEFAULT_DECISION_MODEL),
+        base_url=str(raw.get("base_url") or DEFAULT_BASE_URL),
         filters=Filters(
             _words(filters.get("include"), "filters.include"),
             _words(filters.get("exclude"), "filters.exclude"),
@@ -263,3 +283,14 @@ def load_config(workspace: Path) -> Config:
             _plan(filters.get("plan")),
         ),
     )
+
+
+def elsewhere(client: object) -> bool:
+    """Whether a client's address is known and is not OrcaRouter's: there OrcaRouter's own endpoints do not exist."""
+    base_url = getattr(client, "base_url", None)
+    return base_url is not None and not on_orcarouter(base_url)
+
+
+def on_orcarouter(base_url: object) -> bool:
+    """Whether an address is OrcaRouter's, where its own endpoints (Jev, the balance page, the charge records) exist."""
+    return urlsplit(str(base_url)).hostname == urlsplit(ORCAROUTER_BASE_URL).hostname

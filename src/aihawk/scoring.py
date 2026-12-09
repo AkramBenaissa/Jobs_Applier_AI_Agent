@@ -1,5 +1,9 @@
-"""Jev's verdict on each posting: one closed question, whether the job is in line with the candidate, answered through
-OrcaRouter with how sure the yes is. That certainty is the posting's score, from 1 to 5."""
+"""The verdict on each posting: one closed question, whether the job is in line with the candidate, answered with how sure the
+yes is. That certainty is the posting's score, from 1 to 5.
+
+On OrcaRouter the answer comes from Jev, its decision model, through its own endpoint. Anywhere else (Gemini's free tier, Groq,
+OpenRouter, a local Ollama) an ordinary chat model is asked for the same certainty, a few postings per request, with structured
+output: see `_chat_read`."""
 
 from __future__ import annotations
 
@@ -12,8 +16,9 @@ from typing import Any
 from openai import APIStatusError, AsyncOpenAI
 
 from aihawk import errors
+from aihawk.config import elsewhere
 from aihawk.database import Job
-from aihawk.llm import account_problem, not_answering, refused
+from aihawk.llm import account_problem, not_answering, refused, structured
 
 DESCRIPTION_CHARS = 24000
 DECISION_ENDPOINT = "/systemone"
@@ -23,6 +28,33 @@ MAX_POSTINGS = 512
 MAX_CHARS = 180_000 * 4
 # The words an endpoint's refusal uses for a request or context that is too big, which a smaller batch can cure.
 TOO_LARGE = re.compile(r"context|too (?:large|long|many)")
+# With a chat model: postings per request, how much of each description it reads, and how many requests run at once. Kept small
+# for free tiers, whose limits are a few requests and some hundred thousand tokens a minute.
+CHAT_POSTINGS = 10
+CHAT_DESCRIPTION_CHARS = 4000
+CHAT_AT_ONCE = 2
+CHAT_SYSTEM = (
+    "You screen job postings for one candidate. For each posting you are given, judge the statement about it against the "
+    "candidate's CV and goals, and give the probability, from 0 to 1, that the statement is true: 0 a sure no, 1 a sure yes, "
+    "0.5 when the posting does not let you tell. Be strict about seniority, the kind of work and the location. Answer for every "
+    "posting, by its id, and nothing else."
+)
+CHAT_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "verdicts": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"id": {"type": "string"}, "certainty": {"type": "number"}},
+                "required": ["id", "certainty"],
+                "additionalProperties": False,
+            },
+        }
+    },
+    "required": ["verdicts"],
+    "additionalProperties": False,
+}
 
 
 class NotJudged:
@@ -54,8 +86,60 @@ def score(certainty: float) -> float:
 async def fits(client: AsyncOpenAI, model: str, cv: str, jobs: list[Job], asked: str, why: Callable[[str], None]) -> list[Value]:
     """How sure Jev is that each posting is in line, in order; None where it gave no verdict, NOT_JUDGED where the request
     got no answer at all. The groups go at once. `why` is told, once per request that cannot work as it is, in plain words why."""
+    if elsewhere(client):
+        return await _chat_fits(client, model, cv, jobs, asked, why)
     parts = await asyncio.gather(*(_read(client, model, cv, group, asked, why) for group in groups(model, cv, jobs, asked)))
     return [value for part in parts for value in part]
+
+
+async def _chat_fits(client: AsyncOpenAI, model: str, cv: str, jobs: list[Job], asked: str, why: Callable[[str], None]) -> list[Value]:
+    """The same verdicts from a chat model: CHAT_POSTINGS a request, CHAT_AT_ONCE requests at a time."""
+    gate = asyncio.Semaphore(CHAT_AT_ONCE)
+
+    async def one(group: list[Job]) -> list[Value]:
+        async with gate:
+            return await _chat_read(client, model, cv, group, asked, why)
+
+    parts = await asyncio.gather(*(one(jobs[start : start + CHAT_POSTINGS]) for start in range(0, len(jobs), CHAT_POSTINGS)))
+    return [value for part in parts for value in part]
+
+
+def chat_prompt(cv: str, jobs: list[Job], asked: str) -> str:
+    """The user message of one chat request: the CV, the statement, then each posting under its id."""
+    listed = "\n\n".join(
+        f"=== {_name(index)} ===\n{job.title} at {job.company}. Location: {job.location}\n\n{job.description[:CHAT_DESCRIPTION_CHARS]}"
+        for index, job in enumerate(jobs)
+    )
+    return f"CANDIDATE CV:\n{cv}\n\nSTATEMENT, to judge for each posting:\n{asked}\n\nPOSTINGS:\n{listed}"
+
+
+async def _chat_read(client: AsyncOpenAI, model: str, cv: str, jobs: list[Job], asked: str, why: Callable[[str], None]) -> list[Value]:
+    """One chat request's values, failing as `_read` fails: a refused key or an account problem is raised, a request too large is
+    split, a service that does not answer leaves its postings not judged, anything else is no verdict and `why` is told."""
+    try:
+        reply = await structured(client, model, CHAT_SYSTEM, chat_prompt(cv, jobs, asked), "verdicts", CHAT_SCHEMA)
+    except Exception as error:
+        if refused(error) or account_problem(error):
+            raise
+        if too_large(error) and len(jobs) > 1:
+            middle = len(jobs) // 2
+            return [*await _chat_read(client, model, cv, jobs[:middle], asked, why), *await _chat_read(client, model, cv, jobs[middle:], asked, why)]
+        if not_answering(error):
+            return [NOT_JUDGED] * len(jobs)
+        why("The AI service gave an answer that could not be read." if isinstance(error, ValueError) else errors.explained(error))
+        return [None] * len(jobs)
+    given: dict[str, float] = {}
+    for verdict in reply.get("verdicts") or [] if isinstance(reply, dict) else []:
+        try:
+            value = float(verdict["certainty"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if 0.0 <= value <= 1.0:
+            given[str(verdict.get("id", "")).strip()] = value
+    values: list[Value] = [given.get(_name(index)) for index in range(len(jobs))]
+    if any(value is None for value in values):
+        why("The AI service left some out.")
+    return values
 
 
 def groups(model: str, cv: str, jobs: list[Job], asked: str) -> list[list[Job]]:

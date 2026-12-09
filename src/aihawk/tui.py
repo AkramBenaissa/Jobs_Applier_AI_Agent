@@ -20,7 +20,7 @@ from textual.widgets import DataTable, Footer, Input, Static
 
 from aihawk import errors
 from aihawk.apply import MAILBOXES, Outcome, mail_provider, why_not_sent
-from aihawk.config import KEY_ENV, KEY_URL, ConfigError
+from aihawk.config import KEY_URL, ConfigError
 from aihawk.database import DatabaseError
 from aihawk.library import LibraryError, Stopped
 from aihawk.llm import account_problem, error_name, explain, not_answering, refused
@@ -55,22 +55,22 @@ MAIL_CODE_QUESTION = "A site sent a code to your email. Which email is it, so AI
 MAIL_HINT = "AIHawk opens that inbox in its browser only to read those codes · Enter · Esc later"
 # The first thing a person with no key meets: a choice, not an input. 47 of the 176 computers asked for the key pressed Esc at the
 # bare input, which said nothing of what the key is for or what it costs.
-KEY_CHOICE_QUESTION = "AIHawk needs an OrcaRouter key"
+KEY_CHOICE_QUESTION = "AIHawk needs an AI key"
 KEY_CHOICE_BODY = (
-    "OrcaRouter is the AI service that reads your resume and fills the forms. Signing up is free; add about $5 there, "
-    "and each application costs a few cents."
+    "The AI reads your resume, scores the jobs and fills the forms. A Google Gemini key from AI Studio is free: no card, "
+    "only daily limits. Any OpenAI-compatible service works too: set base_url in aihawk.yaml."
 )
 KEY_CHOICES = [("open", "Open the sign-up page"), ("have", "I have a key"), ("later", "Later")]
 KEY_CHOICE_HINT = "↑ ↓ choose · Enter picks · Esc later"
 KEY_CHOICE_ADDRESS = f"Sign-up page: {KEY_URL}"
-KEY_QUESTION = "Paste your OrcaRouter key"
+KEY_QUESTION = "Paste your AI key"
 KEY_HINT = (
-    "AIHawk uses OrcaRouter, a paid AI service, to read your resume and fill the forms: a few cents per application.\n"
+    "By default AIHawk uses Google Gemini's free tier to read your resume, score the jobs and fill the forms.\n"
     f"Get a key at {KEY_URL}\n"
     "Ctrl+O opens it in your browser · It stays on this computer\n"
     "Enter saves · Esc later"
 )
-KEY_REFUSED = "OrcaRouter did not accept that key. Check it and paste it again."
+KEY_REFUSED = "The AI service did not accept that key. Check it and paste it again."
 NO_CREDIT_QUESTION = (
     "This key works, but its OrcaRouter account has no credit yet. AIHawk needs about $5 there to read your resume and the jobs: "
     "add them at orcarouter.ai."
@@ -81,9 +81,10 @@ NO_CREDIT_HINT = "Enter checks again · Ctrl+O opens orcarouter.ai · Esc goes o
 # 2026-11-12: the person is told what to do about it, and the resume is read again on Enter. It can also come to an account
 # with credit when the service is busy; the question then still says where credit is added.
 FREE_PLAN_QUESTION = (
-    "OrcaRouter is limiting this account: its free plan is not enough for AIHawk. Add about $5 at orcarouter.ai, then try again."
+    "The AI service is limiting this key: a free tier allows only so many requests a minute and a day. Wait a minute, then "
+    "try again; if it keeps happening, today's free quota is used up."
 )
-FREE_PLAN_HINT = "Enter tries again · Ctrl+O opens orcarouter.ai · Esc later"
+FREE_PLAN_HINT = "Enter tries again · Ctrl+O opens the key page · Esc later"
 # What to press after a failure at the resume, whose file is remembered.
 RESUME_REMEMBERED = "press r: your resume is remembered."
 MAIL_LATER = "Mail left for later: e, then Your mail."
@@ -92,7 +93,7 @@ RESUME_HINT = "PDF, .docx or text · Enter reads it · Esc later"
 MAIL_UNREADABLE = "Only Gmail and Outlook can be read for now; the rest works without."
 SENDING = "Applications are being sent: wait for them to finish."
 # Shown in place of the list while the key is left for later, and until one is given.
-NO_KEY = "AIHawk needs an OrcaRouter key to start. Press k to add it."
+NO_KEY = "AIHawk needs an AI key to start (a free Gemini key works). Press k to add it."
 NO_RESUME = "No resume yet. Press r and give the file."
 NO_JOBS = "No jobs found for these places and days. Press e to change them."
 # How long scoring waits after each request that got no answer, in seconds, before it asks again. After the last wait one more
@@ -532,7 +533,7 @@ class AIHawk(App[None]):
 
     async def key_prompt(self) -> str | None:
         problem, self.key_problem = self.key_problem, ""
-        return await self.push_screen_wait(TextPrompt(KEY_QUESTION, placeholder="sk-orca-...", password=True, hint=KEY_HINT, problem=problem, link=KEY_URL))
+        return await self.push_screen_wait(TextPrompt(KEY_QUESTION, placeholder="AIza...", password=True, hint=KEY_HINT, problem=problem, link=KEY_URL))
 
     async def resume_prompt(self) -> Path | None:
         """The file the person names, as a path; None when they name none."""
@@ -856,7 +857,7 @@ class AIHawk(App[None]):
             ("resume", "Resume", (self.session.resume_name() or "loaded") if config.cv.is_file() else "none yet"),
             ("answers", "Your answers", str(len(self.own_answers()))),
             ("mail", "Your mail", self.mail_words()),
-            ("key", "OrcaRouter key", "saved" if config.api_key() else "none yet"),
+            ("key", "AI key", "saved" if config.api_key() else "none yet"),
             # The models are not here: a person does not choose one, and aihawk.yaml still changes them.
             ("folder", "Your files", str(config.workspace)),
         ]
@@ -988,7 +989,7 @@ class AIHawk(App[None]):
     async def change_key(self) -> None:
         config = self.session.config
         if config.key_from_environment():
-            self.say(f"The key comes from the {KEY_ENV} variable, which wins over one typed here.")
+            self.say(f"The key comes from the {self.session.config.key_variable()} variable, which wins over one typed here.")
             return
         key = await self.take_key()
         if key:

@@ -30,7 +30,9 @@ from aihawk.apply import (
     server_parameters,
     sign_in,
 )
-from aihawk.config import DEFAULT_BASE_URL, DEFAULT_MODEL, DRY_RUN_ENV
+from aihawk.apply import ORCAROUTER_JUDGE as DEFAULT_MODEL
+from aihawk.config import DRY_RUN_ENV
+from aihawk.config import ORCAROUTER_BASE_URL as DEFAULT_BASE_URL
 from aihawk.database import Job
 from fakes import ScriptedBrowser, ScriptedModel, tool_call
 
@@ -265,6 +267,7 @@ WEAK = "qwen2.5-coder-14b-instruct"
         (DEFAULT_BASE_URL, DEFAULT_MODEL),
         (DEFAULT_BASE_URL + "/", DEFAULT_MODEL),
         ("https://openrouter.ai/api/v1", WEAK),
+        ("https://generativelanguage.googleapis.com/v1beta/openai/", WEAK),
         ("http://localhost:11434/v1", WEAK),
         ("", WEAK),
     ],

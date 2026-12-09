@@ -1,3 +1,5 @@
+> **Free edition (this fork):** runs on Google Gemini's free tier, or any OpenAI-compatible service, with no OrcaRouter key needed. Usage statistics are off. **Setup: [FREE_SETUP.md](FREE_SETUP.md).** The upstream instructions below install the original, paid version.
+
 <div align="center">
 <picture>
   <source media="(max-width: 374px) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/feder-cr/Jobs_Applier_AI_Agent/main/assets/banner-small-dark.gif">
