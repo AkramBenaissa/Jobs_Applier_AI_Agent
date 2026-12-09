@@ -83,6 +83,12 @@ def _word_pattern(words: tuple[str, ...]) -> str:
     return "(?i)(?:^|[^\\pL\\pN])(?:" + "|".join(re.escape(word) for word in words) + ")(?:$|[^\\pL\\pN])"
 
 
+def site_pattern(hosts: tuple[str, ...]) -> str:
+    """An address on one of these hosts, or on a subdomain of one: `welcometothejungle.com` is also `www.welcometothejungle.com`."""
+    names = "|".join(re.escape(host.strip().lower().lstrip(".")) for host in hosts if host.strip())
+    return "(?i)^https?://(?:[^/?#]*\\.)?(?:" + names + ")(?:[:/?#]|$)"
+
+
 def _any_word(column: str, words: tuple[str, ...]) -> tuple[str, list[str]]:
     return f"regexp_matches({column}, ?)", [_word_pattern(words)]
 
@@ -227,6 +233,9 @@ def search(library: Library, filters: Filters, max_age_days: int, limit: int = R
         clause, words = _any_word("title", filters.exclude)
         clauses.append(f"NOT {clause}")
         parameters += words
+    if any(host.strip() for host in filters.exclude_sites):
+        clauses.append("NOT regexp_matches(url, ?)")
+        parameters.append(site_pattern(filters.exclude_sites))
 
     connection = duckdb.connect()
     try:

@@ -685,3 +685,43 @@ def test_a_download_stops_at_its_next_part_when_aihawk_closes(tmp_path: Path, mo
     with pytest.raises(Stopped):
         library.sync(manifest, "unused")
     assert not library.chunk_files() and not list((tmp_path / "here").rglob("*.part"))
+
+
+def test_postings_on_an_excluded_site_and_its_subdomains_are_left_out(tmp_path: Path) -> None:
+    connection = duckdb.connect()
+    connection.execute("CREATE TABLE t (key VARCHAR, url VARCHAR, title VARCHAR, company VARCHAR, location VARCHAR, description VARCHAR, posted_at VARCHAR)")
+    rows = [
+        ("wttj", "https://www.welcometothejungle.com/en/companies/K2r7aw0/jobs/analyst", "Data Analyst", "A", "Paris"),
+        ("bare", "https://welcometothejungle.com/jobs/2", "Data Analyst", "B", "Paris"),
+        ("lever", "https://jobs.lever.co/welcometothejungle.com/3", "Data Analyst", "C", "Paris"),
+    ]
+    connection.executemany("INSERT INTO t VALUES (?, ?, ?, ?, ?, 'd', NULL)", rows)
+    path = publish(connection, tmp_path, 4)
+    assert [job.id for job in found(path, Filters(include=("analyst",), exclude_sites=("welcometothejungle.com",)), 60, tmp_path)] == ["lever"]
+    assert len(found(path, Filters(include=("analyst",)), 60, tmp_path)) == 3
+
+
+def test_welcome_to_the_jungle_is_left_out_by_default_and_a_settings_file_can_keep_every_site(tmp_path: Path) -> None:
+    assert load_config(tmp_path).filters.exclude_sites == ("welcometothejungle.com",)
+    (tmp_path / "aihawk.yaml").write_text("filters:\n  include: [analyst]\n", encoding="utf-8")
+    assert load_config(tmp_path).filters.exclude_sites == ("welcometothejungle.com",)
+    (tmp_path / "aihawk.yaml").write_text("filters:\n  include: [analyst]\n  exclude_sites: []\n", encoding="utf-8")
+    assert load_config(tmp_path).filters.exclude_sites == ()
+
+
+def test_filters_changed_by_hand_drop_the_jobs_not_applied_to_and_keep_the_sent_ones(tmp_path: Path) -> None:
+    from aihawk.session import Session
+
+    (tmp_path / "aihawk.yaml").write_text("filters:\n  include: [python]\n", encoding="utf-8")
+    session = Session(tmp_path)
+    session.store.add_all([JOB, Job("g:a:2", "Acme", "Python Intern", "Rome", "u2", "a2", "d")])
+    session.store.set_status("g:a:2", "submitted")
+    assert session.forget_if_filters_changed() is True, "no record of the last search's filters: the old list goes"
+    assert [item.job.id for item in session.store.all()] == ["g:a:2"]
+    session.store.add(JOB)
+    assert session.forget_if_filters_changed() is False and len(session.store.all()) == 2
+    (tmp_path / "aihawk.yaml").write_text("filters:\n  include: [python]\n  exclude: [intern]\n", encoding="utf-8")
+    session.config = load_config(tmp_path)
+    assert session.forget_if_filters_changed() is True
+    assert [item.job.id for item in session.store.all()] == ["g:a:2"]
+    session.store.close()

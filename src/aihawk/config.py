@@ -41,6 +41,10 @@ DEFAULT_DATABASE = "https://huggingface.co/datasets/feder-cr/jobs/resolve/main/l
 OLD_DATABASE = "https://huggingface.co/datasets/feder-cr/jobs/resolve/main/manifest.json"
 # A search looks back this many days by default: the owner's decision of 2026-11-09. The database holds 60.
 DEFAULT_MAX_AGE_DAYS = 15
+# Sites whose postings a search leaves out unless filters.exclude_sites says otherwise. Welcome to the Jungle's links in the
+# published database name the company by its internal reference (/companies/K2r7aw0/jobs/...), and the site answers 404 to
+# every one of them (seen on 2026-12-09): each would only open a browser on an error page.
+DEFAULT_EXCLUDE_SITES = ("welcometothejungle.com",)
 
 
 class ConfigError(Exception):
@@ -87,6 +91,8 @@ class Filters:
     cities: tuple[str, ...] = ()
     countries: tuple[str, ...] = ()
     plan: Plan = field(default_factory=Plan)
+    # Hosts whose postings are left out, matched with their subdomains: see DEFAULT_EXCLUDE_SITES.
+    exclude_sites: tuple[str, ...] = ()
 
     def titles(self) -> str:
         """What a person reads as the job titles searched: the first wording of each of the plan's first nodes, not their ids."""
@@ -103,7 +109,7 @@ class Config:
     model: str = DEFAULT_MODEL
     quick_model: str = DEFAULT_QUICK_MODEL
     decision_model: str = DEFAULT_DECISION_MODEL
-    filters: Filters = field(default_factory=Filters)
+    filters: Filters = field(default_factory=lambda: Filters(exclude_sites=DEFAULT_EXCLUDE_SITES))
     base_url: str = DEFAULT_BASE_URL
 
     @property
@@ -281,6 +287,7 @@ def load_config(workspace: Path) -> Config:
             _words(filters.get("cities"), "filters.cities"),
             _words(filters.get("countries"), "filters.countries"),
             _plan(filters.get("plan")),
+            _words(filters["exclude_sites"], "filters.exclude_sites") if "exclude_sites" in filters else DEFAULT_EXCLUDE_SITES,
         ),
     )
 

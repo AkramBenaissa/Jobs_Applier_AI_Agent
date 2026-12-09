@@ -34,4 +34,5 @@ What the forms are told about you beyond the CV (email, phone, location, links, 
 | `filters.locations` | empty | Places a posting's location must name, as whole words. |
 | `filters.countries` | empty | Countries. A posting in one of them passes. With `locations`, a posting that names one of those places passes only if its country is empty or one of these. |
 | `filters.cities` | empty | Cities. A posting whose location names one ranks higher; others are not left out. |
+| `filters.exclude_sites` | `welcometothejungle.com` | Sites whose postings are left out, each with its subdomains. Welcome to the Jungle is out by default: its links in the database answer 404. `[]` keeps every site. |
 | `filters.plan` | empty | The title plan, with `nodes` and `arcs`. Each node has an `id`, a `weight` and `forms`, the wordings with their weights; a node of weight 0 only conditions the arcs. Each arc has `when` or `unless` (a node or a phrase in the title) and `then`, a list of `target` and `multiplier`; the target `*` is the whole title. Empty: the plan is `filters.include`. |

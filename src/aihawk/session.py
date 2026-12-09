@@ -43,6 +43,8 @@ CLOSED_WORDS = "This posting is closed: it was not opened."
 
 # OrcaRouter's balance page, under the API's address: {"success": true, "data": {"wallet_usd": …, "spendable_usd": …}}.
 BALANCE_PATH = "/tools/balance"
+# The filters of the last search, to tell when they changed outside the Settings screen.
+FILTERS_FILE = "filters.txt"
 
 class Session:
     def __init__(self, workspace: Path) -> None:
@@ -221,11 +223,30 @@ class Session:
         )
 
     async def find(self) -> int:
-        """Bring the postings for this search, of those on this computer, into the store; how many are new."""
+        """Bring the postings for this search, of those on this computer, into the store; how many are new. Filters changed
+        since the last search, by hand in aihawk.yaml too, first drop the jobs not applied to, as a change in Settings does."""
+        self.forget_if_filters_changed()
         jobs = await asyncio.to_thread(search, self.library, self.config.filters, self.config.max_age_days)
         new = self.store.add_all(jobs)
         self.telemetry.search(found=len(jobs), new=new)
         return new
+
+    def forget_if_filters_changed(self) -> bool:
+        """Whether the filters differ from the last search's, which are kept in data/filters.txt: if so, the jobs not applied to
+        are dropped (scored ones too) and the new filters kept."""
+        path = self.config.data_dir / FILTERS_FILE
+        now = repr(self.config.filters)
+        try:
+            before = path.read_text(encoding="utf-8")
+        except OSError:
+            before = None
+        if before == now:
+            return False
+        if before is not None or self.store.all():
+            self.store.forget_untried()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(now, encoding="utf-8")
+        return True
 
     async def read(self, log: Log) -> int:
         """Jev reads the next WIDE postings the search ranked best and scores each one by how sure it is that the job is in
