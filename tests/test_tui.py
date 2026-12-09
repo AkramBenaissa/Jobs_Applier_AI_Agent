@@ -3507,3 +3507,20 @@ def test_no_credit_at_the_resume_is_not_the_free_plan_question(home: Path, resum
 
     asyncio.run(run())
     assert not any(step.startswith("free_plan") for step in steps_of(tracked))
+
+
+def test_t_selects_every_job_of_the_page_scored_well_and_not_tried(home: Path, resume: Path) -> None:
+    from aihawk.tui import GOOD_SCORE
+
+    async def run() -> None:
+        app = scripted_app(home, resume)
+        async with app.run_test(size=(140, 40)) as pilot:
+            await settle(pilot, app)
+            page = set(app.pages[app.page])
+            good = {item.job.id for item in app.session.store.all() if item.job.id in page and item.status == "scored" and (item.score or 0) >= GOOD_SCORE}
+            assert good, "the scripted scores put some jobs above the line"
+            await pilot.press("t")
+            assert app.selected == good
+            assert ("Selected" in log_text(app)) or ("No job on this page" in log_text(app))
+
+    asyncio.run(run())

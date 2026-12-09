@@ -103,6 +103,8 @@ RETRY_PAUSES = (15, 30, 60, 120)
 SPEED_SECONDS = 30
 SPEED_AFTER = 3
 # The colour of a tried job's sign in the list: sent is green, sent but not confirmed is yellow, not sent is red.
+# What t selects on a page: the jobs scored this high or more.
+GOOD_SCORE = 3.8
 MARK_COLOURS = {"submitted": "green", "unconfirmed": "yellow", "refused": "red", "blocked": "red", "failed": "red"}
 
 
@@ -142,6 +144,7 @@ class AIHawk(App[None]):
     BINDINGS: ClassVar = [
         # Space and Enter both select: the table's own Enter comes as RowSelected, below. i reads the job.
         Binding("space", "toggle", "Select"),
+        Binding("t", "select_top", "Select good ones"),
         Binding("i", "details", "Details"),
         Binding("a", "apply", "Apply"),
         Binding("s", "sent", "Sent"),
@@ -250,7 +253,7 @@ class AIHawk(App[None]):
             return self.session.needs_resume()
         if action == "add_key":
             return self.waiting_for_key
-        if action in ("toggle", "details", "apply"):
+        if action in ("toggle", "select_top", "details", "apply"):
             return not self.session.needs_resume() and not self.waiting_for_key
         return True
 
@@ -797,6 +800,18 @@ class AIHawk(App[None]):
         self.show_count()
         # Down a row, and no further: on the page's last row, selecting is not turning the page.
         table.move_cursor(row=min(table.cursor_row + 1, table.row_count - 1))
+
+    def action_select_top(self) -> None:
+        """Every job of this page scored GOOD_SCORE or more and not tried yet is selected, in one key: then a sends them."""
+        table = self.query_one(DataTable)
+        by_id = {item.job.id: item for item in self.session.store.all()}
+        page = [by_id[job_id] for job_id in self.pages[self.page] if job_id in by_id] if self.pages else []
+        good = [item for item in page if item.status == "scored" and item.score is not None and item.score >= GOOD_SCORE]
+        for item in good:
+            self.selected.add(item.job.id)
+            table.update_cell(item.job.id, "mark", self.row(item)[0])
+        self.show_count()
+        self.say(f"Selected {len(good)} on this page with a score of {GOOD_SCORE} or more. a sends them." if good else f"No job on this page has a score of {GOOD_SCORE} or more.")
 
     @on(DataTable.RowSelected)
     def row_chosen(self) -> None:
