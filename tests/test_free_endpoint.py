@@ -207,3 +207,47 @@ def test_a_model_outside_the_gemini_list_or_another_service_is_never_swapped(mon
     with pytest.raises(Exception, match="429"):
         asyncio.run(llm.chat(gemini(handler), model="my-own-model", messages=[]))
     assert asked == ["gemini-flash-latest", "my-own-model"]
+
+
+def test_when_every_gemini_model_is_out_of_quota_mistral_takes_the_call_in_its_own_shape(monkeypatch: pytest.MonkeyPatch) -> None:
+    from aihawk import llm
+
+    monkeypatch.setattr(llm, "set_aside", {})
+    monkeypatch.setenv(llm.MISTRAL_KEY_ENV, "mistral-test-key")
+    seen: list[tuple[str, dict[str, Any]]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        seen.append((request.url.host, body))
+        if request.url.host == "generativelanguage.googleapis.com":
+            return httpx.Response(429, json={"error": {"message": "Quota exceeded: GenerateRequestsPerDayPerProjectPerModel-FreeTier"}})
+        return chat_reply("ok")
+
+    transport = httpx.MockTransport(handler)
+    monkeypatch.setattr(llm, "_mistral", AsyncOpenAI(base_url=llm.MISTRAL_BASE_URL, api_key="m", max_retries=0, http_client=httpx.AsyncClient(transport=transport)))
+    history = [
+        {"role": "user", "content": "fill it"},
+        {"role": "assistant", "tool_calls": [{"id": "function-call-123456789012", "type": "function", "function": {"name": "browser_snapshot", "arguments": "{}"}}], "extra_content": {"google": {"thought_signature": "x"}}},
+        {"role": "tool", "tool_call_id": "function-call-123456789012", "content": "the page"},
+    ]
+    response, _ = asyncio.run(llm.chat(gemini(handler), model="gemini-flash-latest", messages=history, tools=[]))
+    assert response.choices[0].message.content == "ok"
+    assert {body["model"] for host, body in seen if host == "generativelanguage.googleapis.com"} == set(llm.GEMINI_MODELS)
+    host, body = seen[-1]
+    assert host == "api.mistral.ai" and body["model"] == "mistral-medium-latest"
+    assistant, tool = body["messages"][1], body["messages"][2]
+    assert "extra_content" not in assistant and assistant["content"] == ""
+    assert len(assistant["tool_calls"][0]["id"]) == 9 and assistant["tool_calls"][0]["id"] == tool["tool_call_id"]
+    seen.clear()
+    asyncio.run(llm.chat(gemini(handler), model="gemini-flash-lite-latest", messages=[{"role": "user", "content": "score"}]))
+    assert [(host, body["model"]) for host, body in seen] == [("api.mistral.ai", "mistral-small-latest")], "Gemini set aside for the day is not asked again"
+
+
+def test_without_a_mistral_key_the_last_gemini_error_stands(monkeypatch: pytest.MonkeyPatch) -> None:
+    from aihawk import llm
+
+    monkeypatch.setattr(llm, "set_aside", {})
+    monkeypatch.delenv(llm.MISTRAL_KEY_ENV, raising=False)
+    client = gemini(lambda request: httpx.Response(429, json={"error": {"message": "slow down"}}))
+    with pytest.raises(Exception, match="429"):
+        asyncio.run(llm.chat(client, model="gemini-flash-latest", messages=[]))

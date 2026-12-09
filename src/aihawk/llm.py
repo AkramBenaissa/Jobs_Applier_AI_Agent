@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import re
 import time
 from typing import Any
@@ -153,21 +155,93 @@ def _per_day(error: BaseException) -> bool:
     return "perday" in json.dumps(getattr(error, "body", None) or "", default=str).lower() or "per day" in str(error).lower()
 
 
+# When every Gemini model is out of quota, Mistral takes the call, if MISTRAL_API_KEY is set: its free "Experiment" plan has
+# a quota of its own. The forms model maps to Mistral's best model that sees pictures and calls tools; the rest to its small one.
+MISTRAL_KEY_ENV = "MISTRAL_API_KEY"
+MISTRAL_BASE_URL = "https://api.mistral.ai/v1"
+MISTRAL_FOR = {"gemini-flash-latest": "mistral-medium-latest", "gemini-2.5-flash": "mistral-medium-latest"}
+MISTRAL_SMALL = "mistral-small-latest"
+# Mistral takes only these keys in a message, and a tool call's id of exactly nine letters or digits.
+MISTRAL_MESSAGE_KEYS = frozenset({"role", "content", "tool_calls", "tool_call_id", "name"})
+_mistral: AsyncOpenAI | None = None
+
+
+def mistral_client() -> AsyncOpenAI | None:
+    """The client for Mistral, made once, when its key is in the environment; None otherwise."""
+    global _mistral
+    key = os.environ.get(MISTRAL_KEY_ENV, "").strip()
+    if not key:
+        return None
+    if _mistral is None:
+        _mistral = AsyncOpenAI(base_url=MISTRAL_BASE_URL, api_key=key, max_retries=8, timeout=TIMEOUT)
+    return _mistral
+
+
+def _short_id(value: str) -> str:
+    """A tool call's id as Mistral takes it, the same for the same id: nine letters or digits."""
+    if re.fullmatch(r"[A-Za-z0-9]{9}", value):
+        return value
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()[:9]
+
+
+def for_mistral(messages: list[Any]) -> list[Any]:
+    """The conversation as Mistral takes it: plain dicts with the keys it knows, every tool call id nine letters or digits, an
+    assistant turn with tool calls and no text given empty text."""
+    out = []
+    for message in messages:
+        given = message.model_dump(exclude_none=True) if hasattr(message, "model_dump") else dict(message)
+        kept = {key: value for key, value in given.items() if key in MISTRAL_MESSAGE_KEYS}
+        if "tool_call_id" in kept:
+            kept["tool_call_id"] = _short_id(str(kept["tool_call_id"]))
+        if kept.get("tool_calls"):
+            kept["tool_calls"] = [
+                {"id": _short_id(str(call.get("id", ""))), "type": "function",
+                 "function": {"name": call["function"]["name"], "arguments": call["function"].get("arguments") or "{}"}}
+                for call in kept["tool_calls"]
+            ]
+            kept.setdefault("content", "")
+        out.append(kept)
+    return out
+
+
+def _candidates(client: AsyncOpenAI, model: str) -> list[tuple[AsyncOpenAI, str]]:
+    """Who to ask, in order: on Gemini its models not set aside, then Mistral when it has a key; elsewhere the client alone."""
+    models = _models_for(client, model)
+    if len(models) == 1 and GEMINI_HOST not in str(getattr(client, "base_url", "")):
+        return [(client, model)]
+    pairs = [(client, name) for name in models]
+    if (mistral := mistral_client()) is not None and model in GEMINI_MODELS:
+        substitute = MISTRAL_FOR.get(model, MISTRAL_SMALL)
+        now = time.monotonic()
+        ready = [pair for pair in pairs if set_aside.get(pair[1], 0.0) <= now]
+        pairs = [*ready, (mistral, substitute)]
+    return pairs
+
+
 async def chat(client: AsyncOpenAI, **request: Any) -> tuple[Any, str]:
     """One chat completion, and the gateway's id of the request when the client gives the headers; an empty id otherwise. On
-    Gemini a model out of quota hands the call to the next of GEMINI_MODELS."""
-    models = _models_for(client, str(request.get("model", "")))
-    if len(models) == 1:
-        return await _chat_once(client, **request)
-    for index, model in enumerate(models):
-        last = index == len(models) - 1
+    Gemini a model out of quota hands the call to the next of GEMINI_MODELS, and the last to Mistral when it has a key."""
+    pairs = _candidates(client, str(request.get("model", "")))
+    if len(pairs) == 1:
+        asked, model = pairs[0]
+        return await _chat_once(asked, **_shaped(asked, {**request, "model": model}))
+    for index, (asked, model) in enumerate(pairs):
+        last = index == len(pairs) - 1
         try:
-            return await _chat_once(client if last else client.with_options(max_retries=RETRIES_BEFORE_NEXT), **{**request, "model": model})
+            quick = asked if last else asked.with_options(max_retries=RETRIES_BEFORE_NEXT)
+            return await _chat_once(quick, **_shaped(asked, {**request, "model": model}))
         except (RateLimitError, NotFoundError) as error:
             if last:
                 raise
             set_aside[model] = time.monotonic() + (SET_ASIDE_DAY_S if isinstance(error, NotFoundError) or _per_day(error) else SET_ASIDE_S)
     raise AssertionError("unreachable")
+
+
+def _shaped(client: AsyncOpenAI, request: dict[str, Any]) -> dict[str, Any]:
+    """The request as this client's service takes it: for Mistral, its own shape of the messages."""
+    if "api.mistral.ai" in str(getattr(client, "base_url", "")) and "messages" in request:
+        return {**request, "messages": for_mistral(request["messages"])}
+    return request
 
 
 async def _chat_once(client: AsyncOpenAI, **request: Any) -> tuple[Any, str]:

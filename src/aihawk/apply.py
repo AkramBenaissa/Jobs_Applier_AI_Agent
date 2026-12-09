@@ -927,7 +927,7 @@ async def _open_browser(session: Browser, profile: Path) -> None:
 def server_parameters(upload_dir: Path, home: Path) -> StdioServerParameters:
     # The browser is given the environment without the model's key: nothing it does needs that key.
     environment = {
-        **{name: value for name, value in os.environ.items() if name not in KEY_ENVS},
+        **{name: value for name, value in os.environ.items() if name not in (*KEY_ENVS, "MISTRAL_API_KEY")},
         "INVISIBLE_MCP_HOST_MANAGED": "1",
         "INVISIBLE_MCP_UPLOAD_DIRS": str(upload_dir),
         "INVISIBLE_MCP_HOME": str(home),

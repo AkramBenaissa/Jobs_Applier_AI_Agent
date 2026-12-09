@@ -72,7 +72,18 @@ anything. When they look right, run `aihawk` without the variable.
 Keys: arrows to move, space to select, **a** to apply to what you selected, **s** for what was sent, **e** for settings
 (including "Your answers": the phone number, links and other facts forms ask for), **q** to quit.
 
-## 5. Other free or local services (optional)
+## 5. A free backup: Mistral (optional)
+
+When all four Gemini models AIHawk uses are out of today's free quota, AIHawk hands the calls to Mistral by itself, if it has
+a Mistral key. Make a key on Mistral's free "Experiment" plan at <https://console.mistral.ai/api-keys>, then:
+
+```powershell
+setx MISTRAL_API_KEY "your_mistral_key"   # then open a new terminal
+```
+
+Nothing else changes: Gemini is still asked first, and Mistral only when Gemini is out of quota.
+
+## 6. Other free or local services (optional)
 
 Put these in `~/.aihawk/aihawk.yaml`, or set `AIHAWK_BASE_URL` and `AIHAWK_API_KEY`:
 
