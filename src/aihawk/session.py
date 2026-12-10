@@ -418,6 +418,8 @@ def _words_for(error: Exception) -> str:
 def _why_failed(error: Exception) -> str:
     """Why an application ended in an error, in one word for the list and for telemetry: the account's cause when the AI service
     refused for it, the name the browser's failure carries, else the error's class. Never the error's text."""
+    if why := cause(error):
+        return why
     if no_credit(error):
         return "no_credit"
     if why := cause(error):

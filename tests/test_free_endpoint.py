@@ -251,3 +251,31 @@ def test_without_a_mistral_key_the_last_gemini_error_stands(monkeypatch: pytest.
     client = gemini(lambda request: httpx.Response(429, json={"error": {"message": "slow down"}}))
     with pytest.raises(Exception, match="429"):
         asyncio.run(llm.chat(client, model="gemini-flash-latest", messages=[]))
+
+
+def test_a_gemini_key_with_no_credit_is_told_as_googles_not_orcaroutrers_and_the_next_one_is_tried(monkeypatch: pytest.MonkeyPatch) -> None:
+    from aihawk import llm
+    from aihawk.session import _why_failed
+
+    monkeypatch.setattr(llm, "set_aside", {})
+    monkeypatch.setenv(llm.MISTRAL_KEY_ENV, "m")
+    hosts: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        hosts.append(request.url.host)
+        if request.url.host == "generativelanguage.googleapis.com":
+            return httpx.Response(402, json={"error": {"message": "Your prepayment credits are depleted."}})
+        return chat_reply("ok")
+
+    monkeypatch.setattr(llm, "_mistral", AsyncOpenAI(base_url=llm.MISTRAL_BASE_URL, api_key="m", max_retries=0, http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler))))
+    response, _ = asyncio.run(llm.chat(gemini(handler), model="gemini-flash-latest", messages=[{"role": "user", "content": "x"}]))
+    assert response.choices[0].message.content == "ok" and hosts[-1] == "api.mistral.ai"
+
+    monkeypatch.delenv(llm.MISTRAL_KEY_ENV)
+    monkeypatch.setattr(llm, "set_aside", {})
+    with pytest.raises(Exception) as caught:
+        asyncio.run(llm.chat(gemini(handler), model="gemini-flash-latest", messages=[]))
+    words = llm.explain(caught.value)
+    assert "OrcaRouter" not in words and "orcarouter" not in words
+    assert words.startswith("Google says this Gemini key has no credit") and "prepayment credits are depleted" in words
+    assert _why_failed(caught.value) == "service_no_credit"

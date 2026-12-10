@@ -21,7 +21,7 @@ from openai import (
     RateLimitError,
 )
 
-from aihawk.config import KEY_ENV, KEY_URL, Config, ConfigError, elsewhere
+from aihawk.config import KEY_ENV, KEY_URL, Config, ConfigError, elsewhere, on_orcarouter
 
 # The SDK's own default is ten minutes a try, and a model that hangs would hold a request that long.
 TIMEOUT = 180.0
@@ -230,10 +230,12 @@ async def chat(client: AsyncOpenAI, **request: Any) -> tuple[Any, str]:
         try:
             quick = asked if last else asked.with_options(max_retries=RETRIES_BEFORE_NEXT)
             return await _chat_once(quick, **_shaped(asked, {**request, "model": model}))
-        except (RateLimitError, NotFoundError) as error:
-            if last:
+        except APIStatusError as error:
+            # Out of quota (429), unknown to this key (404), no credit on its account (402) or not allowed (403): the next one.
+            if last or not (isinstance(error, RateLimitError | NotFoundError) or error.status_code in (402, 403)):
                 raise
-            set_aside[model] = time.monotonic() + (SET_ASIDE_DAY_S if isinstance(error, NotFoundError) or _per_day(error) else SET_ASIDE_S)
+            for_the_day = not isinstance(error, RateLimitError) or _per_day(error)
+            set_aside[model] = time.monotonic() + (SET_ASIDE_DAY_S if for_the_day else SET_ASIDE_S)
     raise AssertionError("unreachable")
 
 
@@ -312,7 +314,7 @@ def reply(error: BaseException) -> tuple[str, str]:
 
 
 # What `cause` names: every reason that is about the account or the key, so the same for the next request too.
-ACCOUNT_CAUSES = frozenset({"no_credit", "free_calls_used", "key_limit", "spend_limit", "budget", "model_not_allowed", "refused_other"})
+ACCOUNT_CAUSES = frozenset({"service_no_credit", "no_credit", "free_calls_used", "key_limit", "spend_limit", "budget", "model_not_allowed", "refused_other"})
 
 
 def cause(error: BaseException) -> str:
@@ -322,6 +324,8 @@ def cause(error: BaseException) -> str:
     if not isinstance(error, APIStatusError):
         return ""
     code, message = reply(error)
+    if error.status_code == 402 and not on_orcarouter_error(error):
+        return "service_no_credit"
     if error.status_code == 402:
         return "free_calls_used" if code == "free_quota_exhausted" else "no_credit"
     if error.status_code != 403:
@@ -362,10 +366,42 @@ def known(error: BaseException) -> bool:
     return isinstance(error, APIConnectionError | RateLimitError | InternalServerError | BadRequestError) or account_problem(error)
 
 
+def error_host(error: BaseException) -> str:
+    """The host the failed request went to, or empty."""
+    try:
+        return str(error.request.url.host or "")  # type: ignore[attr-defined]
+    except Exception:  # noqa: BLE001  An error with no request names no host.
+        return ""
+
+
+def on_orcarouter_error(error: BaseException) -> bool:
+    """Whether a failed request went to OrcaRouter; one with no request is taken to, as upstream's errors are."""
+    host = error_host(error)
+    return not host or on_orcarouter(f"https://{host}/")
+
+
+def service_no_credit_words(error: BaseException) -> str:
+    """What to do when a service other than OrcaRouter answers 402, by the service."""
+    host = error_host(error)
+    said = refusal_in_words(error)
+    told = f" It said: {said.rstrip('.')}." if said else ""
+    if GEMINI_HOST in host:
+        return (
+            "Google says this Gemini key has no credit: its project has a prepaid billing account with nothing on it."
+            f"{told} Make a new key in a new project with no billing at aistudio.google.com/apikey (Create API key, then "
+            "create it in a new project): it gets the free tier again."
+        )
+    if "mistral" in host:
+        return f"Mistral says this account has no credit.{told} Choose the free Experiment plan at console.mistral.ai, or remove MISTRAL_API_KEY."
+    return f"The AI service ({host or 'unknown'}) says this account has no credit.{told}"
+
+
 def explain(error: Exception, step: str = "press → to go on.") -> str:
     """What a failed model call says in plain words and what to do about it; `step` is what to press once the account is mended,
     for the place the call failed in. The error's own text stays out, but for a refusal nothing explains: the key can be in it."""
     why = cause(error)
+    if why == "service_no_credit":
+        return f"{service_no_credit_words(error)} Then {step}"
     if why == "no_credit":
         return f"Your OrcaRouter account has no credit yet. Add about $5 at orcarouter.ai, then {step}"
     if why == "free_calls_used":
